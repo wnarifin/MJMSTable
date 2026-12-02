@@ -425,10 +425,29 @@ paired_ttest_tbl <- function(data, id_var, pre_var, post_var, variable_label = N
 #' @param outcome_label New label for outcome variable
 #' @param group_label Header for the column listing the groups
 #' @param table_caption Caption for the table in string
-#' @param posthoc_method P-value adjustment for post-hoc test
+#' @param posthoc_method P-value adjustment method for the post-hoc pairwise
+#'   comparisons, passed to \code{p.adjust.method} of \code{\link[stats]{pairwise.t.test}}.
+#'   One of \code{\link[stats]{p.adjust.methods}}: "bonferroni" (default),
+#'   "holm", "hochberg", "hommel", "BH", "BY", "fdr" or "none". See
+#'   \code{\link[stats]{p.adjust}} for details.
+#' @param posthoc_table TRUE to also return a table of the detailed post-hoc
+#'   results, i.e. the mean difference with its 95\% confidence interval (CI)
+#'   and the adjusted P-value for every pair of groups. FALSE (default) returns
+#'   the ANOVA table only.
+#' @param posthoc_caption Caption for the post-hoc table in string, used when
+#'   \code{posthoc_table = TRUE}
 #' @param abbreviation Full name of abbreviated variables
-#' @return A One-Way ANOVA output table
-#' @importFrom stats oneway.test as.formula pairwise.t.test sd
+#' @details In the post-hoc table, the mean difference is the first group minus
+#'   the second group of each comparison. The pairwise comparisons use the
+#'   pooled SD of all groups when \code{var_equal = TRUE}, or separate variances
+#'   (Welch's t-tests) when \code{var_equal = FALSE}, as in
+#'   \code{\link[stats]{pairwise.t.test}}. The P-values are adjusted by \code{posthoc_method}.
+#'   The 95\% CIs are adjusted by Bonferroni correction for any adjusted
+#'   method, because step-wise methods such as Holm's have no corresponding
+#'   CIs; they are not adjusted when \code{posthoc_method = "none"}.
+#' @return A One-Way ANOVA output table. When \code{posthoc_table = TRUE}, a list
+#'   containing the ANOVA table (\code{$table}) and the post-hoc table (\code{$posthoc}).
+#' @importFrom stats oneway.test as.formula pairwise.t.test sd p.adjust qt pt t.test
 #' @importFrom rlang := .data
 #' @examples
 #' anova_tbl(
@@ -438,12 +457,30 @@ paired_ttest_tbl <- function(data, id_var, pre_var, post_var, variable_label = N
 #'   outcome_label = "Serum Cholesterol"
 #' )
 #'
+#' # With the detailed post-hoc table
+#' anova_out <- anova_tbl(
+#'   data = mjms_data,
+#'   outcome_var = "Cholesterol",
+#'   group_var = "Treatment_Group",
+#'   outcome_label = "Cholesterol (mg/dL)",
+#'   group_label = "Treatment group",
+#'   table_caption = "Comparison of mean cholesterol level between the treatment groups",
+#'   posthoc_table = TRUE,
+#'   posthoc_caption = "Pairwise comparisons of mean cholesterol level between the treatment groups"
+#' )
+#' anova_out$table
+#' anova_out$posthoc
+#'
 #' @export
 anova_tbl <- function(
     data, outcome_var, group_var, var_equal = TRUE, outcome_label = NULL,
     group_label = "Groups",
     table_caption = "Comparison of means between groups",
-    posthoc_method = "bonferroni", abbreviation = NULL){
+    posthoc_method = "bonferroni", posthoc_table = FALSE,
+    posthoc_caption = "Post-hoc pairwise comparisons between groups",
+    abbreviation = NULL){
+
+  posthoc_method <- match.arg(posthoc_method, stats::p.adjust.methods)
 
   out_name <- outcome_var
   grp_name <- group_var
@@ -560,9 +597,113 @@ anova_tbl <- function(
         gt::opt_footnote_marks(marks = "letters") |>
         add_abbreviation_note(abbreviation)
 
-      return(final_merge)
+      if (!posthoc_table) {
+        return(final_merge)
+      }
+
+      posthoc_gt <- posthoc_detail_tbl(
+        y = data[[out_name]], g = data[[grp_name]],
+        var_equal = var_equal, posthoc_method = posthoc_method,
+        method_text = method_text, table_caption = posthoc_caption,
+        abbreviation = abbreviation
+      )
+
+      return(list(table = final_merge, posthoc = posthoc_gt))
     }
   )
+}
+
+#' Detailed post-hoc table for anova_tbl()
+#'
+#' @description Mean difference (95% CI) and adjusted P-value for every pair
+#'   of groups, consistent with stats::pairwise.t.test().
+#' @param y Numeric outcome
+#' @param g Factor of groups
+#' @param var_equal TRUE for pooled SD, FALSE for Welch's t-tests
+#' @param posthoc_method P-value adjustment method, see stats::p.adjust()
+#' @param method_text Name of the adjustment method for the footnote
+#' @param table_caption Caption for the table
+#' @param abbreviation Full name of abbreviated variables
+#' @return A gt table
+#' @noRd
+posthoc_detail_tbl <- function(y, g, var_equal, posthoc_method, method_text,
+                               table_caption, abbreviation = NULL) {
+  ok <- !is.na(y) & !is.na(g)
+  y <- y[ok]
+  g <- droplevels(as.factor(g[ok]))
+  lv <- levels(g)
+  n_i <- tapply(y, g, length)
+  m_i <- tapply(y, g, mean)
+  # all pairs (i < j), ordered as in stats::pairwise.t.test()
+  pairs <- do.call(cbind, lapply(seq_len(length(lv) - 1), function(i)
+    rbind(i, (i + 1):length(lv))))
+  pairs <- pairs[, order(pairs[1, ], pairs[2, ]), drop = FALSE]
+  n_comp <- ncol(pairs)
+  # CI level: Bonferroni-adjusted unless no adjustment is requested
+  alpha_ci <- if (posthoc_method == "none") 0.05 else 0.05 / n_comp
+
+  if (var_equal) {
+    df_e <- length(y) - length(lv)
+    sp <- sqrt(sum(tapply(y, g, function(x) sum((x - mean(x))^2))) / df_e)
+  }
+
+  res <- lapply(seq_len(n_comp), function(k) {
+    i <- pairs[1, k]   # earlier level
+    j <- pairs[2, k]   # later level, shown first: later - earlier
+    diff <- unname(m_i[j] - m_i[i])
+    if (var_equal) {
+      se <- sp * sqrt(1 / n_i[i] + 1 / n_i[j])
+      p_raw <- 2 * stats::pt(-abs(diff / se), df_e)
+      half <- stats::qt(1 - alpha_ci / 2, df_e) * se
+      ci <- c(diff - half, diff + half)
+    } else {
+      tt <- stats::t.test(y[g == lv[j]], y[g == lv[i]], var.equal = FALSE,
+                          conf.level = 1 - alpha_ci)
+      p_raw <- tt$p.value
+      ci <- as.numeric(tt$conf.int)
+    }
+    data.frame(comparison = paste(lv[j], "vs", lv[i]), diff = diff,
+               lower = ci[1], upper = ci[2], p_raw = unname(p_raw))
+  })
+  res <- do.call(rbind, res)
+  res$p_adj <- stats::p.adjust(res$p_raw, method = posthoc_method)
+
+  out <- data.frame(
+    Comparison = res$comparison,
+    estimate = sprintf("%.2f (%.2f, %.2f)", res$diff, res$lower, res$upper),
+    p.value = mjms_pvalue(res$p_adj)
+  )
+
+  test_text <- if (var_equal) "Pairwise _t_-tests" else "Pairwise Welch's _t_-tests"
+  p_note <- if (posthoc_method == "none") {
+    paste0(test_text, " without adjustment for multiple comparisons.")
+  } else {
+    paste0(test_text, " with ", method_text, ".")
+  }
+  ci_note <- if (posthoc_method == "none") {
+    "Mean difference = first group minus second group; 95% CI not adjusted for multiple comparisons."
+  } else if (posthoc_method == "bonferroni") {
+    "Mean difference = first group minus second group; 95% CI adjusted by Bonferroni correction."
+  } else {
+    "Mean difference = first group minus second group; 95% CI adjusted by Bonferroni correction (conservative)."
+  }
+
+  out |>
+    gt::gt() |>
+    gt::tab_caption(caption = gt::md(mjms_caption(table_caption))) |>
+    gt::cols_label(
+      Comparison = gt::md("**Comparison**"),
+      estimate = gt::md("**Mean difference  \n(95% CI)**"),
+      p.value = gt::md("_P_**-value**")
+    ) |>
+    gt::cols_align(align = "left", columns = "Comparison") |>
+    gt::cols_align(align = "center", columns = c("estimate", "p.value")) |>
+    gt::tab_footnote(footnote = gt::md(ci_note),
+                     locations = gt::cells_column_labels(columns = "estimate")) |>
+    gt::tab_footnote(footnote = gt::md(p_note),
+                     locations = gt::cells_column_labels(columns = "p.value")) |>
+    gt::opt_footnote_marks(marks = "letters") |>
+    add_abbreviation_note(abbreviation)
 }
 
 # linear regression ----
@@ -628,8 +769,16 @@ lm_tbl <- function(data, outcome_var, predictor_vars, var_labels = NULL,
         gtsummary::modify_table_body(
           ~ .x |>
             dplyr::left_join(t_tbl, by = "term") |>
-            dplyr::mutate(tstat = ifelse(is.na(.data$tstat) & !is.na(.data$variable), "-", .data$tstat)) |>
+            # reference category: "-" for the t-statistic; variable label rows
+            # of categorical variables are left blank
+            dplyr::mutate(tstat = ifelse(is.na(.data$tstat) & .data$reference_row %in% TRUE,
+                                         "-", .data$tstat)) |>
             dplyr::relocate("tstat", .before = "p.value")
+        )|>
+        # reference category: regression coefficient written as 0
+        gtsummary::modify_missing_symbol(
+          symbol = "0", columns = "estimate",
+          rows = .data$reference_row %in% TRUE
         )|>
         gtsummary::modify_column_unhide("tstat")|>
         gtsummary::modify_header(tstat = "**_t_-statistic**")|>
@@ -645,6 +794,11 @@ lm_tbl <- function(data, outcome_var, predictor_vars, var_labels = NULL,
           footnote = paste0("Multiple linear regression (*R*\u00b2 = ",
                             sprintf("%.3f", r_squared), ")."),
           columns = "p.value"
+        )|>
+        gtsummary::modify_footnote_body(
+          footnote = "Reference category.",
+          columns = "label",
+          rows = .data$reference_row %in% TRUE
         )|>
         gtsummary::as_gt()|>
         gt::opt_footnote_marks(marks = "letters") |>
@@ -736,12 +890,19 @@ logistic_tbl <- function(data, outcome_var, predictor_vars, ref_levels = NULL,
         gtsummary::modify_table_body(
           ~ .x|>
             dplyr::left_join(beta_tbl, by = "term")|>
+            # reference category: b = 0 and "-" for the Wald statistic;
+            # variable label rows of categorical variables are left blank
             dplyr::mutate(
-              b = ifelse(is.na(.data$b) & !is.na(.data$variable), "-", .data$b),
-              zstat = ifelse(is.na(.data$zstat) & !is.na(.data$variable), "-", .data$zstat)
+              b = ifelse(is.na(.data$b) & .data$reference_row %in% TRUE, "0", .data$b),
+              zstat = ifelse(is.na(.data$zstat) & .data$reference_row %in% TRUE, "-", .data$zstat)
             )|>
             dplyr::relocate("b", .before = "estimate")|>
             dplyr::relocate("zstat", .before = "p.value")
+        )|>
+        # reference category: odds ratio written as 1
+        gtsummary::modify_missing_symbol(
+          symbol = "1", columns = "estimate",
+          rows = .data$reference_row %in% TRUE
         )|>
         gtsummary::modify_column_unhide(c("b", "zstat"))|>
         gtsummary::modify_header(b = "**_b_**", zstat = "**Wald statistic**")|>
@@ -772,16 +933,16 @@ logistic_tbl <- function(data, outcome_var, predictor_vars, ref_levels = NULL,
 
 # mc nemar ----
 
-#' McNemar test
+#' McNemar's test
 #'
-#' @description A MC Nemar output table
+#' @description A McNemar's output table
 #' @param data Data frame
 #' @param pre_var Pre variable
 #' @param post_var Post variable
 #' @param table_caption Caption for the table in string
 #' @param header_pre Header for row variable
 #' @param header_post Header for column variable
-#' @return A Mc Nemar output table
+#' @return A McNemar's output table
 #' @importFrom stats mcnemar.test setNames
 #' @importFrom rlang .data :=
 #' @examples

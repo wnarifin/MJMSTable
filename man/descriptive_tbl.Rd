@@ -23,9 +23,9 @@ descriptive_tbl(
 
 \item{non_normal_vars}{Variables to be presented as continuous but reported as median and IQR}
 
-\item{continuous_vars}{Variables to force as continuous, regardless of the number of
-unique values. Default (`NULL`): all numeric variables in `included_var`, except
-0/1 variables, plus `non_normal_vars`}
+\item{continuous_vars}{Additional variables to summarise as continuous, e.g. 0/1
+variables to report as mean (SD). Numeric variables in `included_var` (except
+0/1 variables) and `non_normal_vars` are always summarised as continuous}
 
 \item{table_caption}{Caption for the table in string}
 
@@ -36,6 +36,13 @@ A descriptive table
 }
 \description{
 A descriptive table describing demographic or simple variable
+}
+\details{
+Numeric variables are summarised as continuous regardless of the number
+  of unique values; store numeric-coded categories (e.g. stage 1-4) as factors.
+  0/1 variables are summarised as dichotomous, n (%), unless listed in
+  `continuous_vars`, in which case they are reported as mean (SD) with two
+  decimal places.
 }
 \examples{
 descriptive_tbl(

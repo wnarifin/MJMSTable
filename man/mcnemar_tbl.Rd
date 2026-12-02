@@ -2,7 +2,7 @@
 % Please edit documentation in R/table_functions.R
 \name{mcnemar_tbl}
 \alias{mcnemar_tbl}
-\title{McNemar test}
+\title{McNemar's test}
 \usage{
 mcnemar_tbl(
   data,
@@ -27,10 +27,10 @@ mcnemar_tbl(
 \item{header_post}{Header for column variable}
 }
 \value{
-A Mc Nemar output table
+A McNemar's output table
 }
 \description{
-A MC Nemar output table
+A McNemar's output table
 }
 \examples{
 mcnemar_tbl(

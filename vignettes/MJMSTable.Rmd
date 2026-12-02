@@ -98,6 +98,23 @@ anova_tbl(
 
 ```
 
+Set `posthoc_table = TRUE` to also obtain the detailed post-hoc results, i.e. the mean difference (95% CI) and the adjusted *P*-value for every pair of groups. The function then returns a list containing the ANOVA table (`$table`) and the post-hoc table (`$posthoc`). The *P*-value adjustment is chosen by `posthoc_method` (see `?p.adjust`).
+
+```{r anova_posthoc, eval=TRUE}
+anova_out <- anova_tbl(
+  data = mjms_data,
+  outcome_var = "Cholesterol",
+  group_var = "Treatment_Group",
+  outcome_label = "Serum Cholesterol",
+  posthoc_table = TRUE,
+  posthoc_caption = "Pairwise comparisons of serum cholesterol between treatment groups"
+)
+
+anova_out$table
+anova_out$posthoc
+
+```
+
 ---
 
 ## 3. Categorical Associations

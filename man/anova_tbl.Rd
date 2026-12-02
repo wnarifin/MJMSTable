@@ -13,6 +13,8 @@ anova_tbl(
   group_label = "Groups",
   table_caption = "Comparison of means between groups",
   posthoc_method = "bonferroni",
+  posthoc_table = FALSE,
+  posthoc_caption = "Post-hoc pairwise comparisons between groups",
   abbreviation = NULL
 )
 }
@@ -31,15 +33,38 @@ anova_tbl(
 
 \item{table_caption}{Caption for the table in string}
 
-\item{posthoc_method}{P-value adjustment for post-hoc test}
+\item{posthoc_method}{P-value adjustment method for the post-hoc pairwise
+comparisons, passed to \code{p.adjust.method} of \code{\link[stats]{pairwise.t.test}}.
+One of \code{\link[stats]{p.adjust.methods}}: "bonferroni" (default),
+"holm", "hochberg", "hommel", "BH", "BY", "fdr" or "none". See
+\code{\link[stats]{p.adjust}} for details.}
+
+\item{posthoc_table}{TRUE to also return a table of the detailed post-hoc
+results, i.e. the mean difference with its 95\% confidence interval (CI)
+and the adjusted P-value for every pair of groups. FALSE (default) returns
+the ANOVA table only.}
+
+\item{posthoc_caption}{Caption for the post-hoc table in string, used when
+\code{posthoc_table = TRUE}}
 
 \item{abbreviation}{Full name of abbreviated variables}
 }
 \value{
-A One-Way ANOVA output table
+A One-Way ANOVA output table. When \code{posthoc_table = TRUE}, a list
+  containing the ANOVA table (\code{$table}) and the post-hoc table (\code{$posthoc}).
 }
 \description{
 A One-Way ANOVA output table with post-hoc adjustment
+}
+\details{
+In the post-hoc table, the mean difference is the first group minus
+  the second group of each comparison. The pairwise comparisons use the
+  pooled SD of all groups when \code{var_equal = TRUE}, or separate variances
+  (Welch's t-tests) when \code{var_equal = FALSE}, as in
+  \code{\link[stats]{pairwise.t.test}}. The P-values are adjusted by \code{posthoc_method}.
+  The 95\% CIs are adjusted by Bonferroni correction for any adjusted
+  method, because step-wise methods such as Holm's have no corresponding
+  CIs; they are not adjusted when \code{posthoc_method = "none"}.
 }
 \examples{
 anova_tbl(
@@ -48,5 +73,19 @@ anova_tbl(
   group_var = "Treatment_Group",
   outcome_label = "Serum Cholesterol"
 )
+
+# With the detailed post-hoc table
+anova_out <- anova_tbl(
+  data = mjms_data,
+  outcome_var = "Cholesterol",
+  group_var = "Treatment_Group",
+  outcome_label = "Cholesterol (mg/dL)",
+  group_label = "Treatment group",
+  table_caption = "Comparison of mean cholesterol level between the treatment groups",
+  posthoc_table = TRUE,
+  posthoc_caption = "Pairwise comparisons of mean cholesterol level between the treatment groups"
+)
+anova_out$table
+anova_out$posthoc
 
 }
